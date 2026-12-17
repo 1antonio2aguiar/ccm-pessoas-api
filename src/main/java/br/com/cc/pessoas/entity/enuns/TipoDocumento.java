@@ -11,7 +11,8 @@ public enum TipoDocumento {
     RG_ESTRANGEIRO(7,"RG PARA ESTRANGEIRO"),
     CREA(8,"CREA"),
     CRM(9,"CRM"),
-    CONTRATOS(10,"CONTRATOS");
+    CONTRATOS(10,"CONTRATOS"),
+    CERTIDAO_NASCIMENTO(11,"CERTIDÃO NASCIMENTO");
     private final Integer codigo;
     private final String descricao;
 

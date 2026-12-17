@@ -19,7 +19,8 @@ public class ControleMigracaoPessoaService {
             Set.of(
                     "PESSOAS",
                     "RH",
-                    "SANE"
+                    "SANE",
+                    "ESCOLA"
             );
 
     @PersistenceContext
