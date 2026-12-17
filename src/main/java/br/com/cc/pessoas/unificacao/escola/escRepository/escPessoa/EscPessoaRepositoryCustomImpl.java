@@ -20,17 +20,16 @@ import java.util.List;
 public class EscPessoaRepositoryCustomImpl implements EscPessoaRepositoryCustom {
 
     /*
-     * Já existe no Cadastro Único, vindo de qualquer origem:
-     * mesmo CPF e mesmo nome normalizado (mesma regra do Saneamento).
+     * Já existe no cadastro unificado (DBO_CCM_PESSOAS.PESSOAS):
+     * o CPF da Escola está em DADOS_PF de uma pessoa do cadastro.
      */
     private static final String EXISTE_CAD_UNICO = """
             exists (
                 select 1
-                  from dbo_ccm_pessoas.cad_unico_pessoa cup
-                 where cup.cpf_cnpj = p.cgc_cpf
-                   and cup.pessoas_cd_unico is not null
-                   and replace(DBO_CODAU_SANEAMENTO.FN_NORMALIZA_TEXTO(cup.nome), ' ', '') =
-                       replace(DBO_CODAU_SANEAMENTO.FN_NORMALIZA_TEXTO(p.nome), ' ', '')
+                  from dbo_ccm_pessoas.dados_pf dpf
+                  join dbo_ccm_pessoas.pessoas pu
+                    on pu.id = dpf.id
+                 where dpf.cpf = lpad(to_char(p.cgc_cpf), 11, '0')
             )
             """;
 
