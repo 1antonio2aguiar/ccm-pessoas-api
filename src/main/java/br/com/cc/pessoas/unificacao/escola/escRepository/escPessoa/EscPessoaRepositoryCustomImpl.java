@@ -215,14 +215,27 @@ public class EscPessoaRepositoryCustomImpl implements EscPessoaRepositoryCustom 
                 p.aluno_inep,
 
                 case
-                    when %s then 'JA_EXISTE_CAD_UNICO'
+                    when cu.cpf is not null then 'JA_EXISTE_CAD_UNICO'
                     else 'UNICO_ESCOLA'
                 end as status_cadastro
 
               from dbo_ccm_pessoas.esco_pessoas p
+
+              /*
+               * DADOS_PF não tem índice em CPF: um join lê a tabela
+               * uma vez só, em vez de uma busca por linha da página.
+               */
+              left join (
+                    select distinct dpf.cpf
+                      from dbo_ccm_pessoas.dados_pf dpf
+                      join dbo_ccm_pessoas.pessoas pu
+                        on pu.id = dpf.id
+                   ) cu
+                     on cu.cpf = lpad(to_char(p.cgc_cpf), 11, '0')
+
              where p.pessoa in (:ids)
              order by p.nome, p.cgc_cpf, p.pessoa
-        """.formatted(EXISTE_CAD_UNICO);
+        """;
 
         @SuppressWarnings("unchecked")
         List<Object[]> rows = manager.createNativeQuery(sqlDados)
