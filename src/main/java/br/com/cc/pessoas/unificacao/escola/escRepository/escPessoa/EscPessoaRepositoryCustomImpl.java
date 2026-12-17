@@ -27,8 +27,6 @@ public class EscPessoaRepositoryCustomImpl implements EscPessoaRepositoryCustom 
             exists (
                 select 1
                   from dbo_ccm_pessoas.dados_pf dpf
-                  join dbo_ccm_pessoas.pessoas pu
-                    on pu.id = dpf.id
                  where dpf.cpf = lpad(to_char(p.cgc_cpf), 11, '0')
             )
             """;
@@ -222,14 +220,16 @@ public class EscPessoaRepositoryCustomImpl implements EscPessoaRepositoryCustom 
               from dbo_ccm_pessoas.esco_pessoas p
 
               /*
-               * DADOS_PF não tem índice em CPF: um join lê a tabela
-               * uma vez só, em vez de uma busca por linha da página.
+               * Procura em DADOS_PF só os CPFs desta página.
                */
               left join (
                     select distinct dpf.cpf
                       from dbo_ccm_pessoas.dados_pf dpf
-                      join dbo_ccm_pessoas.pessoas pu
-                        on pu.id = dpf.id
+                     where dpf.cpf in (
+                            select lpad(to_char(e.cgc_cpf), 11, '0')
+                              from dbo_ccm_pessoas.esco_pessoas e
+                             where e.pessoa in (:ids)
+                           )
                    ) cu
                      on cu.cpf = lpad(to_char(p.cgc_cpf), 11, '0')
 
