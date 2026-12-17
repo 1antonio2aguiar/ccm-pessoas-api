@@ -41,16 +41,32 @@ public class EscPessoaRepositoryCustomImpl implements EscPessoaRepositoryCustom 
 
         StringBuilder fromWhere = new StringBuilder();
 
+        /*
+         * Desempenho: a tabela da Escola é lida UMA vez só.
+         * A quantidade de pessoas com o mesmo CPF vem de uma função
+         * analítica (count over partition by cgc_cpf), em vez de um
+         * not exists que relia a tabela inteira para cada linha.
+         * Os filtros da tela ficam por fora dessa contagem, para que
+         * filtrar por nome não esconda o outro dono do mesmo CPF.
+         */
         fromWhere.append("""
-           from dbo_ccm_pessoas.esco_pessoas p
-          where p.fisica_juridica = 'F'
+           from (
+                 select b.pessoa,
+                        b.nome,
+                        b.cgc_cpf,
+                        b.data_nascimento,
+                        count(*) over(partition by b.cgc_cpf) as qtd_cpf
+                   from dbo_ccm_pessoas.esco_pessoas b
+                  where b.fisica_juridica = 'F'
+                    and b.cgc_cpf > 0
+                    and trim(b.nome) is not null
+                ) p
 
-            /*
-             * Somente quem tem nome e CPF.
-             */
-            and trim(p.nome) is not null
-            and p.cgc_cpf is not null
-            and p.cgc_cpf > 0
+          /*
+           * CPF não se repete na Escola (repetido = mesmo CPF,
+           * sem olhar o nome). Repetidos ficam fora nesta etapa.
+           */
+          where p.qtd_cpf = 1
 
             /*
              * Ainda não foi migrada.
@@ -71,18 +87,6 @@ public class EscPessoaRepositoryCustomImpl implements EscPessoaRepositoryCustom 
                    where cmp.cd_origem = p.pessoa
                      and cmp.banco = 'ESCOLA'
                      and cmp.status_migracao = 'N'
-            )
-
-            /*
-             * CPF não se repete na Escola (repetido = mesmo CPF,
-             * sem olhar o nome). Repetidos ficam fora nesta etapa.
-             */
-            and not exists (
-                  select 1
-                    from dbo_ccm_pessoas.esco_pessoas p2
-                   where p2.fisica_juridica = 'F'
-                     and p2.cgc_cpf = p.cgc_cpf
-                     and p2.pessoa <> p.pessoa
             )
         """);
 
@@ -119,10 +123,15 @@ public class EscPessoaRepositoryCustomImpl implements EscPessoaRepositoryCustom 
         int inicio = (int) pageable.getOffset() + 1;
         int fim = (int) pageable.getOffset() + pageable.getPageSize();
 
+        /*
+         * IDs da página e total na mesma execução (count over()),
+         * sem uma segunda consulta só para contar.
+         */
         String sqlIds = """
-            select pessoa
+            select pessoa, total_registros
               from (
                     select p.pessoa,
+                           count(*) over() as total_registros,
                            row_number() over(order by p.nome, p.cgc_cpf, p.pessoa) rn
                     %s
                    )
@@ -130,28 +139,24 @@ public class EscPessoaRepositoryCustomImpl implements EscPessoaRepositoryCustom 
              order by rn
         """.formatted(fromWhere);
 
-        String sqlCount = "select count(*) " + fromWhere;
-
         Query queryIds = manager.createNativeQuery(sqlIds);
-        Query queryCount = manager.createNativeQuery(sqlCount);
 
         aplicarParametros(filter, queryIds);
-        aplicarParametros(filter, queryCount);
 
         queryIds.setParameter("inicio", inicio);
         queryIds.setParameter("fim", fim);
 
         @SuppressWarnings("unchecked")
-        List<Number> idsRaw = queryIds.getResultList();
-
-        long total = ((Number) queryCount.getSingleResult()).longValue();
+        List<Object[]> idsRaw = queryIds.getResultList();
 
         if (idsRaw == null || idsRaw.isEmpty()) {
-            return new PageImpl<>(new ArrayList<>(), pageable, total);
+            return new PageImpl<>(new ArrayList<>(), pageable, pageable.getOffset());
         }
 
+        long total = ((Number) idsRaw.get(0)[1]).longValue();
+
         List<Long> ids = idsRaw.stream()
-                .map(Number::longValue)
+                .map(r -> ((Number) r[0]).longValue())
                 .toList();
 
         String sqlDados = """
