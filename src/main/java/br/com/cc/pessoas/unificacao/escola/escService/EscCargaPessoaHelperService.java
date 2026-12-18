@@ -566,6 +566,10 @@ public class EscCargaPessoaHelperService {
 
         Long cepId = buscarCepIdCompativel(num(esc[CEP]), bairroId, logradouroId, numero);
 
+        if (cepId == null) {
+            cepId = buscarCepIdDaCidade(bairroId, logradouroId);
+        }
+
         manager.createNativeQuery("""
             insert into dbo_ccm_pessoas.enderecos
             (
@@ -713,6 +717,43 @@ public class EscCargaPessoaHelperService {
         """)
                 .setParameter("logradouroId", logradouroId)
                 .setParameter("numero", numero)
+                .getResultList();
+
+        return result.isEmpty() ? null : num(result.get(0));
+    }
+
+    /*
+     * Sem CEP compatível: usa o CEP da cidade (DBO_CCM_PESSOAS.CIDADES.CEP)
+     * da cidade do logradouro. Procura em CEPS uma linha com esse CEP,
+     * preferindo o mesmo logradouro, depois o mesmo bairro, depois qualquer uma.
+     * Não cria linha em CEPS: se não houver, fica sem CEP como antes.
+     */
+    private Long buscarCepIdDaCidade(Long bairroId, Long logradouroId) {
+        List<?> result = manager.createNativeQuery("""
+            select id
+              from (
+                    select c.id
+                      from dbo_ccm_pessoas.logradouros l
+                      join dbo_ccm_pessoas.distritos d
+                        on d.id = l.distrito_id
+                      join dbo_ccm_pessoas.cidades cid
+                        on cid.id = d.cidade_id
+                      join dbo_ccm_pessoas.ceps c
+                        on trim(c.cep) = to_char(cid.cep)
+                     where l.id = :logradouroId
+                       and cid.cep is not null
+                     order by
+                       case
+                         when c.logradouro_id = :logradouroId then 0
+                         when c.bairro_id = :bairroId then 1
+                         else 2
+                       end,
+                       c.id
+                   )
+             where rownum = 1
+        """)
+                .setParameter("logradouroId", logradouroId)
+                .setParameter("bairroId", bairroId)
                 .getResultList();
 
         return result.isEmpty() ? null : num(result.get(0));
