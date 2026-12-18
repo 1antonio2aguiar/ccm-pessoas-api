@@ -387,20 +387,77 @@ public class EscCargaPessoaHelperService {
     }
 
     /*
-     * Telefone (0), recado (5), celular (1), e-mail (3), página web (4).
-     * Fax não é gravado.
+     * Telefone e celular da Escola são classificados pelo número:
+     * fixo (0) ou celular (1), não pela coluna de onde vieram.
+     * Recado continua recado (5). E-mail (3), página web (4). Fax não é gravado.
      */
     public void inserirContatos(Long pessoaId, Object[] esc, boolean somenteSeNaoExistir) {
-        inserirContato(pessoaId, 0L, esc[TELEFONE], somenteSeNaoExistir);
-        inserirContato(pessoaId, 5L, esc[RECADO], somenteSeNaoExistir);
-        inserirContato(pessoaId, 1L, esc[CELULAR], somenteSeNaoExistir);
-        inserirContato(pessoaId, 3L, esc[E_MAIL], somenteSeNaoExistir);
-        inserirContato(pessoaId, 4L, esc[PAGINA_WEB], somenteSeNaoExistir);
+        inserirTelefone(pessoaId, esc[TELEFONE], 0L);
+        inserirTelefone(pessoaId, esc[CELULAR], 1L);
+        inserirTelefone(pessoaId, esc[RECADO], 5L);
+        inserirContato(pessoaId, 3L, normalizarTexto(esc[E_MAIL]), somenteSeNaoExistir);
+        inserirContato(pessoaId, 4L, normalizarTexto(esc[PAGINA_WEB]), somenteSeNaoExistir);
     }
 
-    private void inserirContato(Long pessoaId, Long tipoContato, Object valor, boolean somenteSeNaoExistir) {
-        String contato = normalizarContato(tipoContato, valor);
+    /*
+     * Telefones sempre conferem se já existem, porque a mesma
+     * pessoa pode ter o mesmo número em duas colunas.
+     */
+    private void inserirTelefone(Long pessoaId, Object valor, Long tipoColuna) {
+        String digitos = valor == null ? "" : String.valueOf(valor).replaceAll("\\D", "");
 
+        if (digitos.isBlank() || digitos.matches("0+")) {
+            return;
+        }
+
+        TelefoneClassificado tel = classificarTelefone(digitos);
+        Long tipo = tipoColuna == 5L ? 5L : (tel.tipo() == null ? tipoColuna : tel.tipo());
+
+        inserirContato(pessoaId, tipo, tel.numero(), true);
+    }
+
+    public record TelefoneClassificado(Long tipo, String numero) {
+    }
+
+    /*
+     * Regra, pelo número depois do DDD (com DDD: 10 ou 11 dígitos;
+     * sem DDD: 8 ou 9 dígitos):
+     * - 9 dígitos começando com 9: celular (1);
+     * - 8 dígitos começando com 6, 7, 8 ou 9: celular (1), acrescenta o 9;
+     * - 8 dígitos começando com 2, 3, 4 ou 5: fixo (0).
+     * Outros tamanhos: grava como veio, no tipo da coluna (tipo null).
+     */
+    public TelefoneClassificado classificarTelefone(String digitos) {
+        String ddd = "";
+        String numero = digitos;
+
+        if (digitos.length() == 10 || digitos.length() == 11) {
+            ddd = digitos.substring(0, 2);
+            numero = digitos.substring(2);
+        } else if (digitos.length() != 8 && digitos.length() != 9) {
+            return new TelefoneClassificado(null, digitos);
+        }
+
+        char primeiro = numero.charAt(0);
+
+        if (numero.length() == 9) {
+            return primeiro == '9'
+                    ? new TelefoneClassificado(1L, ddd + numero)
+                    : new TelefoneClassificado(null, digitos);
+        }
+
+        if (primeiro >= '6' && primeiro <= '9') {
+            return new TelefoneClassificado(1L, ddd + "9" + numero);
+        }
+
+        if (primeiro >= '2' && primeiro <= '5') {
+            return new TelefoneClassificado(0L, ddd + numero);
+        }
+
+        return new TelefoneClassificado(null, digitos);
+    }
+
+    private void inserirContato(Long pessoaId, Long tipoContato, String contato, boolean somenteSeNaoExistir) {
         if (contato == null || contato.isBlank()) {
             return;
         }
@@ -431,18 +488,9 @@ public class EscCargaPessoaHelperService {
                 .executeUpdate();
     }
 
-    private String normalizarContato(Long tipoContato, Object contato) {
-        if (contato == null) return null;
-
-        String valor = String.valueOf(contato).trim();
-        if (valor.isBlank()) return null;
-
-        if (tipoContato.equals(0L) || tipoContato.equals(1L) || tipoContato.equals(5L)) {
-            String digitos = valor.replaceAll("\\D", "");
-            return digitos.isBlank() || "0".equals(digitos) ? null : digitos;
-        }
-
-        return valor.toLowerCase();
+    private String normalizarTexto(Object valor) {
+        String s = str(valor);
+        return s == null ? null : s.toLowerCase();
     }
 
     private long countDocumento(Long pessoaId, Integer tipoDocumento, String numeroDocumento) {
