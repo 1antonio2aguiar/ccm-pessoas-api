@@ -202,6 +202,10 @@ public class CadUnicoPessoaRepositoryCustomImpl implements CadUnicoPessoaReposit
         if ("SANE".equalsIgnoreCase(banco)) {
             return buscarEnderecosOrigemSane(cdOrigem);
         }
+
+        if ("ESCOLA".equalsIgnoreCase(banco)) {
+            return buscarEnderecosOrigemEscola(cdOrigem);
+        }
         return new ArrayList<>();
     }
 
@@ -386,6 +390,56 @@ public class CadUnicoPessoaRepositoryCustomImpl implements CadUnicoPessoaReposit
          and log.logradouro = pes.logradouro
         where cup.cd_origem = :cdOrigem
           and cup.banco = 'SANE'
+    """)
+                .setParameter("cdOrigem", cdOrigem)
+                .getResultList();
+
+        return rows.stream()
+                .map(this::toEnderecoOrigemDto)
+                .toList();
+    }
+
+    /*
+     * Endereço de origem da Escola, pelos sinônimos ESCO_*
+     * de DBO_CCM_PESSOAS (mesmo modelo do SANE).
+     */
+    @SuppressWarnings("unchecked")
+    private List<CadUnicoEnderecoOrigemDTO> buscarEnderecosOrigemEscola(Long cdOrigem) {
+        List<Object[]> rows = manager.createNativeQuery("""
+        select
+            'ESCOLA' as banco,
+            cup.cd_origem,
+            cid.cidade,
+            cid.nome cidade_nome,
+            dis.distrito,
+            dis.nome distrito_nome,
+            bai.bairro,
+            bai.nome bairro_nome,
+            log.logradouro,
+            log.nome logradouro_nome,
+            pes.numero,
+            pes.complemento,
+            pes.cep,
+            cid.estado,
+            log.tipo_logradouro
+        from dbo_ccm_pessoas.cad_unico_pessoa cup
+        join dbo_ccm_pessoas.esco_pessoas pes
+          on pes.pessoa = cup.cd_origem
+        join dbo_ccm_pessoas.esco_cidades cid
+          on cid.cidade = pes.cidade
+        join dbo_ccm_pessoas.esco_distritos dis
+          on dis.cidade = pes.cidade
+         and dis.distrito = pes.distrito
+        left join dbo_ccm_pessoas.esco_bairros bai
+          on bai.cidade = pes.cidade
+         and bai.distrito = pes.distrito
+         and bai.bairro = pes.bairro
+        left join dbo_ccm_pessoas.esco_logradouros log
+          on log.cidade = pes.cidade
+         and log.distrito = pes.distrito
+         and log.logradouro = pes.logradouro
+        where cup.cd_origem = :cdOrigem
+          and cup.banco = 'ESCOLA'
     """)
                 .setParameter("cdOrigem", cdOrigem)
                 .getResultList();
