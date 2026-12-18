@@ -567,7 +567,7 @@ public class EscCargaPessoaHelperService {
         Long cepId = buscarCepIdCompativel(num(esc[CEP]), bairroId, logradouroId, numero);
 
         if (cepId == null) {
-            cepId = buscarCepIdDaCidade(bairroId, logradouroId);
+            cepId = buscarCepIdDaCidade(cidade, bairroId, logradouroId);
         }
 
         manager.createNativeQuery("""
@@ -723,25 +723,22 @@ public class EscCargaPessoaHelperService {
     }
 
     /*
-     * Sem CEP compatível: usa o CEP da cidade (DBO_CCM_PESSOAS.CIDADES.CEP)
-     * da cidade do logradouro. Procura em CEPS uma linha com esse CEP,
-     * preferindo o mesmo logradouro, depois o mesmo bairro, depois qualquer uma.
-     * Não cria linha em CEPS: se não houver, fica sem CEP como antes.
+     * Sem CEP compatível: usa o CEP da cidade da Escola, lido em
+     * DBO_UNI_PESSOAS.CIDADES_UNIFICADO (CIDADE_ESCOLA) -> DBO_UNI_PESSOAS.CIDADES.CEP.
+     * Com esse CEP procura a linha de DBO_CCM_PESSOAS.CEPS, preferindo o mesmo
+     * logradouro, depois o mesmo bairro, depois qualquer uma.
+     * Não cria linha em CEPS: se não houver, fica sem CEP.
      */
-    private Long buscarCepIdDaCidade(Long bairroId, Long logradouroId) {
+    private Long buscarCepIdDaCidade(Long cidadeEscola, Long bairroId, Long logradouroId) {
+        String cepCidade = buscarCepCidadeEscola(cidadeEscola);
+        if (cepCidade == null) return null;
+
         List<?> result = manager.createNativeQuery("""
             select id
               from (
                     select c.id
-                      from dbo_ccm_pessoas.logradouros l
-                      join dbo_ccm_pessoas.distritos d
-                        on d.id = l.distrito_id
-                      join dbo_ccm_pessoas.cidades cid
-                        on cid.id = d.cidade_id
-                      join dbo_ccm_pessoas.ceps c
-                        on trim(c.cep) = to_char(cid.cep)
-                     where l.id = :logradouroId
-                       and cid.cep is not null
+                      from dbo_ccm_pessoas.ceps c
+                     where trim(c.cep) = :cep
                      order by
                        case
                          when c.logradouro_id = :logradouroId then 0
@@ -752,11 +749,33 @@ public class EscCargaPessoaHelperService {
                    )
              where rownum = 1
         """)
+                .setParameter("cep", cepCidade)
                 .setParameter("logradouroId", logradouroId)
                 .setParameter("bairroId", bairroId)
                 .getResultList();
 
         return result.isEmpty() ? null : num(result.get(0));
+    }
+
+    private String buscarCepCidadeEscola(Long cidadeEscola) {
+        if (cidadeEscola == null) return null;
+
+        List<?> result = manager.createNativeQuery("""
+            select cep
+              from (
+                    select trim(to_char(c.cep)) cep
+                      from dbo_uni_pessoas.cidades_unificado cu
+                      join dbo_uni_pessoas.cidades c
+                        on c.cidade = cu.cidade_correios
+                     where cu.cidade_escola = :cidade
+                       and c.cep is not null
+                   )
+             where rownum = 1
+        """)
+                .setParameter("cidade", cidadeEscola)
+                .getResultList();
+
+        return result.isEmpty() ? null : str(result.get(0));
     }
 
     /*-------------------- utilitários --------------------*/
