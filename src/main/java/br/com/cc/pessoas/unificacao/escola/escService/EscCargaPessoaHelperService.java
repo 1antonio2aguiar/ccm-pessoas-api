@@ -2,6 +2,7 @@ package br.com.cc.pessoas.unificacao.escola.escService;
 
 import br.com.cc.pessoas.entity.enuns.Cor;
 import br.com.cc.pessoas.entity.enuns.TipoDocumento;
+import br.com.cc.pessoas.service.exceptions.NegocioException;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.NoResultException;
 import jakarta.persistence.PersistenceContext;
@@ -525,20 +526,45 @@ public class EscCargaPessoaHelperService {
 
     /*
      * Endereço da Escola pelas colunas *_ESCOLA dos unificados.
-     * Sem bairro ou logradouro encontrado, não grava endereço.
+     *
+     * A pessoa não pode ficar sem endereço no cadastro único. Se o endereço
+     * da Escola não for encontrado nos unificados, lança NegocioException com
+     * o motivo (bairro ou logradouro não vinculado, ou sem CODIGO_CCM) e a
+     * transação inteira é desfeita: a pessoa continua pendente.
+     *
+     * Exceção: pessoa que já existe no cadastro único e já tem endereço lá;
+     * nesse caso o endereço da Escola é só um complemento e a falta dele
+     * não impede o vínculo.
      */
     public void inserirEndereco(Long pessoaId, Object[] esc, boolean pessoaNova) {
         Long cidade = num(esc[CIDADE]);
         Long distrito = num(esc[DISTRITO]);
+        Long bairro = num(esc[BAIRRO]);
+        Long logradouro = num(esc[LOGRADOURO]);
 
-        if (cidade == null || distrito == null) {
+        boolean enderecoObrigatorio = pessoaNova || !possuiEndereco(pessoaId);
+
+        if (cidade == null || distrito == null || logradouro == null) {
+            if (enderecoObrigatorio) {
+                throw new NegocioException(
+                        "Pessoa da Escola " + num(esc[PESSOA]) + " sem endereço na origem"
+                                + " (cidade, distrito ou logradouro vazio). Não pode ir para o"
+                                + " Cadastro Único sem endereço: corrija o cadastro na Escola.");
+            }
             return;
         }
 
-        Long bairroId = buscarBairroCcm(cidade, distrito, num(esc[BAIRRO]));
-        Long logradouroId = buscarLogradouroCcm(cidade, distrito, num(esc[LOGRADOURO]));
+        Long bairroId = buscarBairroCcm(cidade, distrito, bairro);
+        Long logradouroId = buscarLogradouroCcm(cidade, distrito, logradouro);
 
         if (bairroId == null || logradouroId == null) {
+            if (enderecoObrigatorio) {
+                throw new NegocioException(
+                        "Endereço da Escola não encontrado no cadastro unificado. "
+                                + diagnosticarEndereco(cidade, distrito, bairro, logradouro,
+                                bairroId, logradouroId)
+                                + " A pessoa não foi migrada.");
+            }
             return;
         }
 
@@ -604,6 +630,97 @@ public class EscCargaPessoaHelperService {
                 .setParameter("complemento", str(esc[COMPLEMENTO]))
                 .setParameter("principal", pessoaNova ? "S" : "N")
                 .executeUpdate();
+    }
+
+    private boolean possuiEndereco(Long pessoaId) {
+        Number qtd = (Number) manager.createNativeQuery(
+                        "select count(1) from dbo_ccm_pessoas.enderecos e where e.pessoa_id = :pessoaId")
+                .setParameter("pessoaId", pessoaId)
+                .getSingleResult();
+
+        return qtd != null && qtd.longValue() > 0;
+    }
+
+    /*
+     * Explica por que bairro ou logradouro da Escola não foram encontrados:
+     * 1. não vinculado na unificação (BAIRROS_/LOGRADOUROS_UNIFICADO.*_ESCOLA);
+     * 2. vinculado, mas sem CODIGO_CCM na consolidada (falta consolidação/carga final).
+     */
+    private String diagnosticarEndereco(
+            Long cidade, Long distrito, Long bairro, Long logradouro,
+            Long bairroId, Long logradouroId) {
+
+        StringBuilder motivo = new StringBuilder();
+
+        if (logradouroId == null) {
+            String nome = nomeOrigem("esco_logradouros", "logradouro", cidade, distrito, logradouro);
+            long vinculado = contarVinculoEscola("logradouros_unificado", "logradouro", cidade, distrito, logradouro);
+
+            motivo.append("Logradouro ").append(cidade).append('/').append(distrito).append('/')
+                    .append(logradouro);
+            if (nome != null) {
+                motivo.append(" (").append(nome).append(')');
+            }
+            motivo.append(vinculado == 0
+                    ? ": não está vinculado na unificação. Vincule em Unifica Endereços → Logradouros (origem Escola)."
+                    : ": vinculado, mas sem código CCM. Rode a Consolidação e a Carga final.");
+        }
+
+        if (bairroId == null) {
+            if (motivo.length() > 0) {
+                motivo.append(' ');
+            }
+
+            String nome = bairro == null ? null
+                    : nomeOrigem("esco_bairros", "bairro", cidade, distrito, bairro);
+            long vinculado = bairro == null ? 0
+                    : contarVinculoEscola("bairros_unificado", "bairro", cidade, distrito, bairro);
+
+            motivo.append("Bairro ").append(cidade).append('/').append(distrito).append('/')
+                    .append(bairro);
+            if (nome != null) {
+                motivo.append(" (").append(nome).append(')');
+            }
+            motivo.append(bairro == null
+                    ? ": vazio na origem."
+                    : vinculado == 0
+                    ? ": não está vinculado na unificação. Vincule em Unifica Endereços → Bairros (origem Escola)."
+                    : ": vinculado, mas sem código CCM. Rode a Consolidação e a Carga final.");
+        }
+
+        return motivo.toString();
+    }
+
+    private long contarVinculoEscola(String tabela, String coluna, Long cidade, Long distrito, Long codigo) {
+        Number qtd = (Number) manager.createNativeQuery(
+                        "select count(1) from dbo_uni_pessoas." + tabela + " u"
+                                + " where u.cidade_escola = :cidade"
+                                + "   and u.distrito_escola = :distrito"
+                                + "   and u." + coluna + "_escola = :codigo")
+                .setParameter("cidade", cidade)
+                .setParameter("distrito", distrito)
+                .setParameter("codigo", codigo)
+                .getSingleResult();
+
+        return qtd == null ? 0L : qtd.longValue();
+    }
+
+    private String nomeOrigem(String tabela, String coluna, Long cidade, Long distrito, Long codigo) {
+        try {
+            List<?> result = manager.createNativeQuery(
+                            "select max(o.nome) from dbo_uni_pessoas." + tabela + " o"
+                                    + " where o.cidade = :cidade"
+                                    + "   and o.distrito = :distrito"
+                                    + "   and o." + coluna + " = :codigo")
+                    .setParameter("cidade", cidade)
+                    .setParameter("distrito", distrito)
+                    .setParameter("codigo", codigo)
+                    .getResultList();
+
+            return result.isEmpty() || result.get(0) == null ? null : result.get(0).toString().trim();
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     private Long buscarBairroCcm(Long cidade, Long distrito, Long bairro) {
