@@ -43,6 +43,12 @@ public class CadUnicoDashboardRepository {
 
                 count("""
                     select count(*)
+                      from dbo_ccm_pessoas.cad_unico_pessoa cup
+                     where cup.banco = 'ESCOLA'
+                """),
+
+                count("""
+                    select count(*)
                       from dbo_ccm_pessoas.pessoas p
                      where p.fisica_juridica = 'F'
                 """),
@@ -71,6 +77,17 @@ public class CadUnicoDashboardRepository {
                              group by cup.pessoas_cd_unico
                             having count(*) > 1
                            )
+                """),
+
+                count("""
+                    select count(distinct cup.pessoas_cd_unico)
+                      from dbo_ccm_pessoas.cad_unico_pessoa cup
+                     where cup.banco = 'ESCOLA'
+                       and not exists (
+                            select 1
+                              from dbo_ccm_pessoas.enderecos e
+                             where e.pessoa_id = cup.pessoas_cd_unico
+                       )
                 """)
         );
     }
