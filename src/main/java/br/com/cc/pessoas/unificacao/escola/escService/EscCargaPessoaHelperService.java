@@ -2,7 +2,6 @@ package br.com.cc.pessoas.unificacao.escola.escService;
 
 import br.com.cc.pessoas.entity.enuns.Cor;
 import br.com.cc.pessoas.entity.enuns.TipoDocumento;
-import br.com.cc.pessoas.service.exceptions.NegocioException;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.NoResultException;
 import jakarta.persistence.PersistenceContext;
@@ -528,7 +527,7 @@ public class EscCargaPessoaHelperService {
      * Endereço da Escola pelas colunas *_ESCOLA dos unificados.
      *
      * A pessoa não pode ficar sem endereço no cadastro único. Se o endereço
-     * da Escola não for encontrado nos unificados, lança NegocioException com
+     * da Escola não for encontrado nos unificados, lança IllegalArgumentException com
      * o motivo (bairro ou logradouro não vinculado, ou sem CODIGO_CCM) e a
      * transação inteira é desfeita: a pessoa continua pendente.
      *
@@ -546,7 +545,7 @@ public class EscCargaPessoaHelperService {
 
         if (cidade == null || distrito == null || logradouro == null) {
             if (enderecoObrigatorio) {
-                throw new NegocioException(
+                throw new IllegalArgumentException(
                         "Pessoa da Escola " + num(esc[PESSOA]) + " sem endereço na origem"
                                 + " (cidade, distrito ou logradouro vazio). Não pode ir para o"
                                 + " Cadastro Único sem endereço: corrija o cadastro na Escola.");
@@ -559,7 +558,7 @@ public class EscCargaPessoaHelperService {
 
         if (bairroId == null || logradouroId == null) {
             if (enderecoObrigatorio) {
-                throw new NegocioException(
+                throw new IllegalArgumentException(
                         "Endereço da Escola não encontrado no cadastro unificado. "
                                 + diagnosticarEndereco(cidade, distrito, bairro, logradouro,
                                 bairroId, logradouroId)
