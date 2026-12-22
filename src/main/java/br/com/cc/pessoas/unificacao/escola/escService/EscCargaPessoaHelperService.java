@@ -546,9 +546,8 @@ public class EscCargaPessoaHelperService {
         if (cidade == null || distrito == null || logradouro == null) {
             if (enderecoObrigatorio) {
                 throw new IllegalArgumentException(
-                        "Pessoa da Escola " + num(esc[PESSOA]) + " sem endereço na origem"
-                                + " (cidade, distrito ou logradouro vazio). Não pode ir para o"
-                                + " Cadastro Único sem endereço: corrija o cadastro na Escola.");
+                        "Pessoa sem endereço no cadastro da Escola (cidade, distrito ou rua em branco).\n"
+                                + "Corrija o endereço na Escola e processe de novo.");
             }
             return;
         }
@@ -559,10 +558,9 @@ public class EscCargaPessoaHelperService {
         if (bairroId == null || logradouroId == null) {
             if (enderecoObrigatorio) {
                 throw new IllegalArgumentException(
-                        "Endereço da Escola não encontrado no cadastro unificado. "
+                        "Endereço não encontrado no cadastro unificado.\n"
                                 + diagnosticarEndereco(cidade, distrito, bairro, logradouro,
-                                bairroId, logradouroId)
-                                + " A pessoa não foi migrada.");
+                                bairroId, logradouroId));
             }
             return;
         }
@@ -655,39 +653,37 @@ public class EscCargaPessoaHelperService {
             String nome = nomeOrigem("esco_logradouros", "logradouro", cidade, distrito, logradouro);
             long vinculado = contarVinculoEscola("logradouros_unificado", "logradouro", cidade, distrito, logradouro);
 
-            motivo.append("Logradouro ").append(cidade).append('/').append(distrito).append('/')
-                    .append(logradouro);
-            if (nome != null) {
-                motivo.append(" (").append(nome).append(')');
-            }
-            motivo.append(vinculado == 0
-                    ? ": não está vinculado na unificação. Vincule em Unifica Endereços → Logradouros (origem Escola)."
-                    : ": vinculado, mas sem código CCM. Rode a Consolidação e a Carga final.");
+            motivo.append("• Rua ").append(descricao(nome, logradouro)).append(": ")
+                    .append(vinculado == 0
+                            ? "não vinculada. Vincule em Unifica Endereços › Logradouros (origem Escola)."
+                            : "vinculada, mas sem código CCM. Rode a Consolidação e a Carga final.");
         }
 
         if (bairroId == null) {
             if (motivo.length() > 0) {
-                motivo.append(' ');
+                motivo.append('\n');
             }
 
-            String nome = bairro == null ? null
-                    : nomeOrigem("esco_bairros", "bairro", cidade, distrito, bairro);
-            long vinculado = bairro == null ? 0
-                    : contarVinculoEscola("bairros_unificado", "bairro", cidade, distrito, bairro);
+            if (bairro == null) {
+                motivo.append("• Bairro em branco no cadastro da Escola. Corrija na Escola.");
+            } else {
+                String nome = nomeOrigem("esco_bairros", "bairro", cidade, distrito, bairro);
+                long vinculado = contarVinculoEscola("bairros_unificado", "bairro", cidade, distrito, bairro);
 
-            motivo.append("Bairro ").append(cidade).append('/').append(distrito).append('/')
-                    .append(bairro);
-            if (nome != null) {
-                motivo.append(" (").append(nome).append(')');
+                motivo.append("• Bairro ").append(descricao(nome, bairro)).append(": ")
+                        .append(vinculado == 0
+                                ? "não vinculado. Vincule em Unifica Endereços › Bairros (origem Escola)."
+                                : "vinculado, mas sem código CCM. Rode a Consolidação e a Carga final.");
             }
-            motivo.append(bairro == null
-                    ? ": vazio na origem."
-                    : vinculado == 0
-                    ? ": não está vinculado na unificação. Vincule em Unifica Endereços → Bairros (origem Escola)."
-                    : ": vinculado, mas sem código CCM. Rode a Consolidação e a Carga final.");
         }
 
         return motivo.toString();
+    }
+
+    private String descricao(String nome, Long codigoEscola) {
+        return nome == null
+                ? "cód. Escola " + codigoEscola
+                : nome + " (cód. Escola " + codigoEscola + ")";
     }
 
     private long contarVinculoEscola(String tabela, String coluna, Long cidade, Long distrito, Long codigo) {
