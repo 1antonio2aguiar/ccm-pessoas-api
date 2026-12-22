@@ -553,14 +553,28 @@ public class EscCargaPessoaHelperService {
         }
 
         Long bairroId = buscarBairroCcm(cidade, distrito, bairro);
+
+        /*
+         * Bairro não achado: pode ser um código duplicado. Procura em
+         * DBO_UNI_PESSOAS.BAIRROS_DUPLICADOS (CD_2..CD_6) e, se achar,
+         * busca de novo usando o CD_1 da linha (o bairro principal).
+         */
+        Long bairroPrincipal = null;
+        if (bairroId == null && bairro != null) {
+            bairroPrincipal = buscarBairroPrincipalDuplicado(cidade, distrito, bairro);
+            if (bairroPrincipal != null) {
+                bairroId = buscarBairroCcm(cidade, distrito, bairroPrincipal);
+            }
+        }
+
         Long logradouroId = buscarLogradouroCcm(cidade, distrito, logradouro);
 
         if (bairroId == null || logradouroId == null) {
             if (enderecoObrigatorio) {
                 throw new IllegalArgumentException(
                         "Endereço não encontrado no cadastro unificado.\n"
-                                + diagnosticarEndereco(cidade, distrito, bairro, logradouro,
-                                bairroId, logradouroId));
+                                + diagnosticarEndereco(cidade, distrito, bairro, bairroPrincipal,
+                                logradouro, bairroId, logradouroId));
             }
             return;
         }
@@ -644,7 +658,7 @@ public class EscCargaPessoaHelperService {
      * 2. vinculado, mas sem CODIGO_CCM na consolidada (falta consolidação/carga final).
      */
     private String diagnosticarEndereco(
-            Long cidade, Long distrito, Long bairro, Long logradouro,
+            Long cidade, Long distrito, Long bairro, Long bairroPrincipal, Long logradouro,
             Long bairroId, Long logradouroId) {
 
         StringBuilder motivo = new StringBuilder();
@@ -667,10 +681,16 @@ public class EscCargaPessoaHelperService {
             if (bairro == null) {
                 motivo.append("• Bairro em branco no cadastro da Escola. Corrija na Escola.");
             } else {
-                String nome = nomeOrigem("esco_bairros", "bairro", cidade, distrito, bairro);
-                long vinculado = contarVinculoEscola("bairros_unificado", "bairro", cidade, distrito, bairro);
+                // Se veio de BAIRROS_DUPLICADOS, o que falta é o vínculo do principal (CD_1).
+                Long codigo = bairroPrincipal != null ? bairroPrincipal : bairro;
+                String nome = nomeOrigem("esco_bairros", "bairro", cidade, distrito, codigo);
+                long vinculado = contarVinculoEscola("bairros_unificado", "bairro", cidade, distrito, codigo);
 
-                motivo.append("• Bairro ").append(descricao(nome, bairro)).append(": ")
+                motivo.append("• Bairro ").append(descricao(nome, codigo));
+                if (bairroPrincipal != null) {
+                    motivo.append(", principal do duplicado ").append(bairro);
+                }
+                motivo.append(": ")
                         .append(vinculado == 0
                                 ? "não vinculado. Vincule em Unifica Endereços › Bairros (origem Escola)."
                                 : "vinculado, mas sem código CCM. Rode a Consolidação e a Carga final.");
@@ -735,6 +755,34 @@ public class EscCargaPessoaHelperService {
                        and bu.bairro_escola   = :bairro
                        and b.codigo_ccm is not null
                      order by b.codigo_ccm
+                   )
+             where rownum = 1
+        """)
+                .setParameter("cidade", cidade)
+                .setParameter("distrito", distrito)
+                .setParameter("bairro", bairro)
+                .getResultList();
+
+        return result.isEmpty() ? null : num(result.get(0));
+    }
+
+    /*
+     * Código do bairro principal (CD_1) quando o bairro da Escola aparece como
+     * duplicado (CD_2..CD_6) em DBO_UNI_PESSOAS.BAIRROS_DUPLICADOS.
+     */
+    private Long buscarBairroPrincipalDuplicado(Long cidade, Long distrito, Long bairro) {
+        List<?> result = manager.createNativeQuery("""
+            select cd_1
+              from (
+                    select d.cd_1
+                      from dbo_uni_pessoas.bairros_duplicados d
+                     where upper(d.banco) like 'ESCO%'
+                       and d.cidade   = :cidade
+                       and d.distrito = :distrito
+                       and :bairro in (d.cd_2, d.cd_3, d.cd_4, d.cd_5, d.cd_6)
+                       and d.cd_1 is not null
+                       and d.cd_1 <> :bairro
+                     order by d.id
                    )
              where rownum = 1
         """)
