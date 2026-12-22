@@ -788,6 +788,11 @@ public class EscCargaPessoaHelperService {
         }
     }
 
+    /*
+     * Vínculo direto (coluna *_ESCOLA) ou duplicado (*_CTRL, STATUS = 'D').
+     * Duas buscas em UNION ALL, cada uma pelo seu índice; um OR com subconsulta
+     * faria o Oracle varrer a tabela unificada inteira a cada pessoa.
+     */
     private Long buscarBairroCcm(Long cidade, Long distrito, Long bairro) {
         if (bairro == null) return null;
 
@@ -799,22 +804,27 @@ public class EscCargaPessoaHelperService {
                       join dbo_uni_pessoas.bairros b
                         on b.cidade   = bu.cidade_correios
                        and b.distrito = bu.distrito_correios
-                       and b.bairro   = bu.bairro_correios
-                     where (
-                            (bu.cidade_escola   = :cidade
-                             and bu.distrito_escola = :distrito
-                             and bu.bairro_escola   = :bairro)
-                            or bu.id in (
-                                select k.id_unificado
-                                  from dbo_uni_pessoas.bairros_unificado_ctrl k
-                                 where k.origem          = 'ESCO'
-                                   and k.status          = 'D'
-                                   and k.cidade_origem   = :cidade
-                                   and k.distrito_origem = :distrito
-                                   and k.bairro_origem   = :bairro)
-                           )
+                       and b.bairro = bu.bairro_correios
+                     where bu.cidade_escola   = :cidade
+                       and bu.distrito_escola = :distrito
+                       and bu.bairro_escola   = :bairro
                        and b.codigo_ccm is not null
-                     order by b.codigo_ccm
+                    union all
+                    select b.codigo_ccm
+                      from dbo_uni_pessoas.bairros_unificado_ctrl k
+                      join dbo_uni_pessoas.bairros_unificado bu
+                        on bu.id = k.id_unificado
+                      join dbo_uni_pessoas.bairros b
+                        on b.cidade   = bu.cidade_correios
+                       and b.distrito = bu.distrito_correios
+                       and b.bairro = bu.bairro_correios
+                     where k.origem          = 'ESCO'
+                       and k.status          = 'D'
+                       and k.cidade_origem   = :cidade
+                       and k.distrito_origem = :distrito
+                       and k.bairro_origem   = :bairro
+                       and b.codigo_ccm is not null
+                     order by 1
                    )
              where rownum = 1
         """)
@@ -888,6 +898,11 @@ public class EscCargaPessoaHelperService {
         return result.isEmpty() ? null : num(result.get(0));
     }
 
+    /*
+     * Vínculo direto (coluna *_ESCOLA) ou duplicado (*_CTRL, STATUS = 'D').
+     * Duas buscas em UNION ALL, cada uma pelo seu índice; um OR com subconsulta
+     * faria o Oracle varrer a tabela unificada inteira a cada pessoa.
+     */
     private Long buscarLogradouroCcm(Long cidade, Long distrito, Long logradouro) {
         if (logradouro == null) return null;
 
@@ -897,24 +912,29 @@ public class EscCargaPessoaHelperService {
                     select l.codigo_ccm
                       from dbo_uni_pessoas.logradouros_unificado lu
                       join dbo_uni_pessoas.logradouros l
-                        on l.cidade     = lu.cidade_correios
-                       and l.distrito   = lu.distrito_correios
+                        on l.cidade   = lu.cidade_correios
+                       and l.distrito = lu.distrito_correios
                        and l.logradouro = lu.logradouro_correios
-                     where (
-                            (lu.cidade_escola     = :cidade
-                             and lu.distrito_escola   = :distrito
-                             and lu.logradouro_escola = :logradouro)
-                            or lu.id in (
-                                select k.id_unificado
-                                  from dbo_uni_pessoas.logradouros_unificado_ctrl k
-                                 where k.origem            = 'ESCO'
-                                   and k.status            = 'D'
-                                   and k.cidade_origem     = :cidade
-                                   and k.distrito_origem   = :distrito
-                                   and k.logradouro_origem = :logradouro)
-                           )
+                     where lu.cidade_escola   = :cidade
+                       and lu.distrito_escola = :distrito
+                       and lu.logradouro_escola   = :logradouro
                        and l.codigo_ccm is not null
-                     order by l.codigo_ccm
+                    union all
+                    select l.codigo_ccm
+                      from dbo_uni_pessoas.logradouros_unificado_ctrl k
+                      join dbo_uni_pessoas.logradouros_unificado lu
+                        on lu.id = k.id_unificado
+                      join dbo_uni_pessoas.logradouros l
+                        on l.cidade   = lu.cidade_correios
+                       and l.distrito = lu.distrito_correios
+                       and l.logradouro = lu.logradouro_correios
+                     where k.origem          = 'ESCO'
+                       and k.status          = 'D'
+                       and k.cidade_origem   = :cidade
+                       and k.distrito_origem = :distrito
+                       and k.logradouro_origem   = :logradouro
+                       and l.codigo_ccm is not null
+                     order by 1
                    )
              where rownum = 1
         """)
