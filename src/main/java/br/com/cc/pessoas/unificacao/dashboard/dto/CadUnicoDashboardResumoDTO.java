@@ -6,8 +6,10 @@ public record CadUnicoDashboardResumoDTO(
         Long totalOrigemPessoas,
         Long totalOrigemRh,
         Long totalOrigemSane,
+        Long totalOrigemEscola,
         Long totalCpf,
         Long totalCnpj,
         Long totalSemEndereco,
-        Long totalComMaisDeUmaOrigem
+        Long totalComMaisDeUmaOrigem,
+        Long totalEscolaSemEndereco
 ) {}
