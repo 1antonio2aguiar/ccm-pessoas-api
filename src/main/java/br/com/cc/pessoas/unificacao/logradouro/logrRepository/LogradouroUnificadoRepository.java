@@ -95,7 +95,7 @@ public class LogradouroUnificadoRepository {
      * "- até 699/700", "- de 701/702 ao fim", "- lado ímpar".
      */
     private static final String SQL_FAIXA =
-            "case when regexp_like(%1$s.complemento, '[0-9]')"
+            "case when regexp_like(%1$s.complemento, '[1-9]')"
                     + " or upper(%1$s.complemento) like '%%LADO%%'"
                     + " or upper(%1$s.complemento) like '%%FIM%%'"
                     + " then 1 else 0 end";
@@ -1232,6 +1232,7 @@ public class LogradouroUnificadoRepository {
                 + " lu.chave_nome,"
                 + " lu.chave_tipo,"
                 + " " + String.format(SQL_FAIXA, "lu") + " as faixa,"
+                + " case when lu.status_cor = 'N' then 1 else 0 end as ficticio,"
                 + " " + sqlCodigoAtual(origem, "lu") + " as cod_atual"
                 + " from " + TABELA_UNIFICADO + " lu"
                 + " where nvl(lu.cidade_correios, 0) > 0"
@@ -1241,6 +1242,7 @@ public class LogradouroUnificadoRepository {
                 + " un.id as un_id,"
                 + " un.logradouro_correios as un_logradouro,"
                 + " un.faixa as un_faixa,"
+                + " un.ficticio as un_ficticio,"
                 + " un.cod_atual as un_cod_atual,"
                 + " case when un.id is not null"
                 + "       and " + sqlTipoCompativel("un.chave_tipo", "po.chave_tipo")
@@ -1253,7 +1255,7 @@ public class LogradouroUnificadoRepository {
                 + "  and un.chave_nome = po.chave_nome";
 
         String ordemPrincipal =
-                " order by 1 - j.tipo_ok, j.un_faixa, j.un_logradouro, j.un_id";
+                " order by 1 - j.tipo_ok, j.un_ficticio, j.un_faixa, j.un_logradouro, j.un_id";
 
         String agrupado = " select j.cidade_origem,"
                 + " j.distrito_origem,"
@@ -1268,12 +1270,25 @@ public class LogradouroUnificadoRepository {
                 + " count(j.un_id) as qtd_nome,"
                 + " sum(j.tipo_ok) as qtd_tipo,"
                 + " sum(case when j.tipo_ok = 1 and j.un_faixa = 0 then 1 else 0 end) as qtd_nao_faixa,"
+                + " sum(case when j.tipo_ok = 1 and j.un_ficticio = 0 then 1 else 0 end) as qtd_real,"
+                + " sum(case when j.tipo_ok = 1 and j.un_ficticio = 0 and j.un_faixa = 0"
+                + "          then 1 else 0 end) as qtd_real_nao_faixa,"
                 + " min(j.un_id) keep (dense_rank first" + ordemPrincipal + ") as id_principal,"
                 + " max(j.un_cod_atual) keep (dense_rank first" + ordemPrincipal + ") as ocupado_principal"
                 + " from (" + juncao + ") j"
                 + " group by j.cidade_origem, j.distrito_origem, j.logradouro_origem,"
                 + " j.tipo, j.nome, j.uf, j.nome_cidade,"
                 + " j.cidade_correios, j.distrito_correios, j.qtd_distrito";
+
+        /*
+         * Logradouros fictícios (STATUS 'N' nos Correios, criados pelas
+         * procedures antigas com MAX + 1) muitas vezes repetem o nome de um
+         * logradouro real dos Correios. Quando há candidato real, a decisão
+         * considera só os reais; os fictícios só contam quando não há nenhum real.
+         * n = candidatos considerados; nf = deles, os que não são faixa.
+         */
+        String n = "case when g.qtd_real > 0 then g.qtd_real else g.qtd_tipo end";
+        String nf = "case when g.qtd_real > 0 then g.qtd_real_nao_faixa else g.qtd_nao_faixa end";
 
         return " select g.cidade_origem,"
                 + " g.distrito_origem,"
@@ -1284,16 +1299,16 @@ public class LogradouroUnificadoRepository {
                 + " g.nome_cidade,"
                 + " g.cidade_correios,"
                 + " g.distrito_correios,"
-                + " case when g.qtd_tipo > 0 then g.qtd_tipo else g.qtd_nome end as qtd_candidatos,"
-                + " case when g.qtd_tipo > 0 and (g.qtd_tipo = 1 or g.qtd_nao_faixa <= 1)"
+                + " case when g.qtd_tipo > 0 then " + n + " else g.qtd_nome end as qtd_candidatos,"
+                + " case when g.qtd_tipo > 0 and (" + n + " = 1 or " + nf + " <= 1)"
                 + "      then g.id_principal end as id_sugerido,"
                 + " case"
                 + "   when g.qtd_distrito <> 1 then 'DISTRITO_NAO_UNIFICADO'"
                 + "   when g.qtd_nome = 0 then 'SEM_CORRESPONDENCIA'"
                 + "   when g.qtd_tipo = 0 then 'TIPO_DIFERENTE'"
-                + "   when g.qtd_tipo > 1 and g.qtd_nao_faixa > 1 then 'AMBIGUA'"
+                + "   when " + n + " > 1 and " + nf + " > 1 then 'AMBIGUA'"
                 + "   when nvl(g.ocupado_principal, 0) > 0 then 'DUPLICADA'"
-                + "   when g.qtd_tipo = 1 then 'UNICA'"
+                + "   when " + n + " = 1 then 'UNICA'"
                 + "   else 'FAIXAS'"
                 + " end as situacao"
                 + " from (" + agrupado + ") g";
