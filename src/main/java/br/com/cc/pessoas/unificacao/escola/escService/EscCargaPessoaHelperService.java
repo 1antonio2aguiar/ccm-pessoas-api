@@ -540,6 +540,12 @@ public class EscCargaPessoaHelperService {
         Long distrito = num(esc[DISTRITO]);
         Long bairro = num(esc[BAIRRO]);
         Long logradouro = num(esc[LOGRADOURO]);
+        Long numero = num(esc[NUMERO]);
+
+        // Bairro 0 ("ACERTO FK") na Escola não é bairro: trata como vazio.
+        if (bairro != null && bairro == 0L) {
+            bairro = null;
+        }
 
         boolean enderecoObrigatorio = pessoaNova || !possuiEndereco(pessoaId);
 
@@ -551,6 +557,8 @@ public class EscCargaPessoaHelperService {
             }
             return;
         }
+
+        Long logradouroId = buscarLogradouroCcm(cidade, distrito, logradouro);
 
         Long bairroId = buscarBairroCcm(cidade, distrito, bairro);
 
@@ -567,7 +575,13 @@ public class EscCargaPessoaHelperService {
             }
         }
 
-        Long logradouroId = buscarLogradouroCcm(cidade, distrito, logradouro);
+        /*
+         * Bairro vazio (ou 0) na Escola: usa o bairro do CEP da rua no cadastro
+         * único (DBO_CCM_PESSOAS.CEPS), preferindo o CEP informado e a faixa do número.
+         */
+        if (bairroId == null && bairro == null && logradouroId != null) {
+            bairroId = buscarBairroPeloCepDaRua(logradouroId, num(esc[CEP]), numero);
+        }
 
         if (bairroId == null || logradouroId == null) {
             if (enderecoObrigatorio) {
@@ -578,8 +592,6 @@ public class EscCargaPessoaHelperService {
             }
             return;
         }
-
-        Long numero = num(esc[NUMERO]);
 
         if (!pessoaNova) {
             long existe = ((Number) manager.createNativeQuery("""
@@ -677,7 +689,10 @@ public class EscCargaPessoaHelperService {
             }
 
             if (bairro == null) {
-                motivo.append("• Bairro em branco no cadastro da Escola. Corrija na Escola.");
+                motivo.append(logradouroId == null
+                        ? "• Bairro em branco na Escola. Ele é tirado do CEP da rua, mas a rua não foi encontrada."
+                        : "• Bairro em branco na Escola e a rua não tem CEP com bairro no cadastro único."
+                        + " Corrija o bairro na Escola ou cadastre o CEP da rua.");
             } else {
                 // Se veio de BAIRROS_DUPLICADOS, o que falta é o vínculo do principal (CD_1).
                 Long codigo = bairroPrincipal != null ? bairroPrincipal : bairro;
@@ -834,6 +849,40 @@ public class EscCargaPessoaHelperService {
                 .setParameter("cidade", cidade)
                 .setParameter("distrito", distrito)
                 .setParameter("bairro", bairro)
+                .getResultList();
+
+        return result.isEmpty() ? null : num(result.get(0));
+    }
+
+    /*
+     * Bairro do CEP da rua (DBO_CCM_PESSOAS.CEPS), para pessoa da Escola sem bairro.
+     * Ordem: CEP informado na Escola, faixa que contém o número, menor ID.
+     */
+    private Long buscarBairroPeloCepDaRua(Long logradouroId, Long cepInformado, Long numero) {
+        List<?> result = manager.createNativeQuery("""
+            select bairro_id
+              from (
+                    select c.bairro_id
+                      from dbo_ccm_pessoas.ceps c
+                     where c.logradouro_id = :logradouroId
+                       and c.bairro_id is not null
+                     order by
+                       case when c.cep = :cepInformado then 0 else 1 end,
+                       case
+                         when :numero is not null
+                          and c.numero_ini is not null
+                          and c.numero_fim is not null
+                          and :numero between c.numero_ini and c.numero_fim
+                         then 0
+                         else 1
+                       end,
+                       c.id
+                   )
+             where rownum = 1
+        """)
+                .setParameter("logradouroId", logradouroId)
+                .setParameter("cepInformado", cepInformado)
+                .setParameter("numero", numero)
                 .getResultList();
 
         return result.isEmpty() ? null : num(result.get(0));
