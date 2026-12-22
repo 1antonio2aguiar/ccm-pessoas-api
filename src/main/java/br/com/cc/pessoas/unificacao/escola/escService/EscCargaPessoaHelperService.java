@@ -776,7 +776,7 @@ public class EscCargaPessoaHelperService {
               from (
                     select d.cd_1
                       from dbo_uni_pessoas.bairros_duplicados d
-                     where upper(d.banco) like 'ESCO%'
+                     where d.banco = 'DBO_ESCOLA'
                        and d.cidade   = :cidade
                        and d.distrito = :distrito
                        and :bairro in (d.cd_2, d.cd_3, d.cd_4, d.cd_5, d.cd_6)
