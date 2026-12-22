@@ -665,12 +665,10 @@ public class EscCargaPessoaHelperService {
 
         if (logradouroId == null) {
             String nome = nomeOrigem("esco_logradouros", "logradouro", cidade, distrito, logradouro);
-            long vinculado = contarVinculoEscola("logradouros_unificado", "logradouro", cidade, distrito, logradouro);
+            String situacao = situacaoVinculoEscola("logradouros_unificado", "logradouro", cidade, distrito, logradouro);
 
             motivo.append("• Rua ").append(descricao(nome, logradouro)).append(": ")
-                    .append(vinculado == 0
-                            ? "não vinculada. Vincule em Unifica Endereços › Logradouros (origem Escola)."
-                            : "vinculada, mas sem código CCM. Rode a Consolidação e a Carga final.");
+                    .append(textoSituacao(situacao, "vinculada", "Logradouros"));
         }
 
         if (bairroId == null) {
@@ -684,16 +682,14 @@ public class EscCargaPessoaHelperService {
                 // Se veio de BAIRROS_DUPLICADOS, o que falta é o vínculo do principal (CD_1).
                 Long codigo = bairroPrincipal != null ? bairroPrincipal : bairro;
                 String nome = nomeOrigem("esco_bairros", "bairro", cidade, distrito, codigo);
-                long vinculado = contarVinculoEscola("bairros_unificado", "bairro", cidade, distrito, codigo);
+                String situacao = situacaoVinculoEscola("bairros_unificado", "bairro", cidade, distrito, codigo);
 
                 motivo.append("• Bairro ").append(descricao(nome, codigo));
                 if (bairroPrincipal != null) {
                     motivo.append(", principal do duplicado ").append(bairro);
                 }
                 motivo.append(": ")
-                        .append(vinculado == 0
-                                ? "não vinculado. Vincule em Unifica Endereços › Bairros (origem Escola)."
-                                : "vinculado, mas sem código CCM. Rode a Consolidação e a Carga final.");
+                        .append(textoSituacao(situacao, "vinculado", "Bairros"));
             }
         }
 
@@ -706,7 +702,14 @@ public class EscCargaPessoaHelperService {
                 : nome + " (cód. Escola " + codigoEscola + ")";
     }
 
-    private long contarVinculoEscola(String tabela, String coluna, Long cidade, Long distrito, Long codigo) {
+    /*
+     * Situação do código da Escola na unificação:
+     *   VINCULADO - gravado na coluna *_ESCOLA do unificado;
+     *   DUPLICADO - registrado no *_UNIFICADO_CTRL com STATUS = 'D';
+     *   NAO_VINCULAR - registrado no *_UNIFICADO_CTRL com STATUS = 'N';
+     *   PENDENTE - nenhum dos anteriores.
+     */
+    private String situacaoVinculoEscola(String tabela, String coluna, Long cidade, Long distrito, Long codigo) {
         Number qtd = (Number) manager.createNativeQuery(
                         "select count(1) from dbo_uni_pessoas." + tabela + " u"
                                 + " where u.cidade_escola = :cidade"
@@ -717,7 +720,39 @@ public class EscCargaPessoaHelperService {
                 .setParameter("codigo", codigo)
                 .getSingleResult();
 
-        return qtd == null ? 0L : qtd.longValue();
+        if (qtd != null && qtd.longValue() > 0) {
+            return "VINCULADO";
+        }
+
+        List<?> status = manager.createNativeQuery(
+                        "select max(k.status) from dbo_uni_pessoas." + tabela + "_ctrl k"
+                                + " where k.origem = 'ESCO'"
+                                + "   and k.cidade_origem = :cidade"
+                                + "   and k.distrito_origem = :distrito"
+                                + "   and k." + coluna + "_origem = :codigo")
+                .setParameter("cidade", cidade)
+                .setParameter("distrito", distrito)
+                .setParameter("codigo", codigo)
+                .getResultList();
+
+        Object st = status.isEmpty() ? null : status.get(0);
+        String valor = st == null ? "" : st.toString().trim();
+
+        if ("D".equals(valor)) return "DUPLICADO";
+        if ("N".equals(valor)) return "NAO_VINCULAR";
+        return "PENDENTE";
+    }
+
+    private String textoSituacao(String situacao, String vinculado, String tela) {
+        return switch (situacao) {
+            case "VINCULADO", "DUPLICADO" ->
+                    vinculado + ", mas sem código CCM. Rode a Consolidação e a Carga final.";
+            case "NAO_VINCULAR" ->
+                    "marcado como \"Não vincular\" na unificação. Desfaça em Unifica Endereços › "
+                            + tela + " (origem Escola) e vincule.";
+            default ->
+                    "não " + vinculado + ". Vincule em Unifica Endereços › " + tela + " (origem Escola).";
+        };
     }
 
     private String nomeOrigem(String tabela, String coluna, Long cidade, Long distrito, Long codigo) {
@@ -750,9 +785,19 @@ public class EscCargaPessoaHelperService {
                         on b.cidade   = bu.cidade_correios
                        and b.distrito = bu.distrito_correios
                        and b.bairro   = bu.bairro_correios
-                     where bu.cidade_escola   = :cidade
-                       and bu.distrito_escola = :distrito
-                       and bu.bairro_escola   = :bairro
+                     where (
+                            (bu.cidade_escola   = :cidade
+                             and bu.distrito_escola = :distrito
+                             and bu.bairro_escola   = :bairro)
+                            or bu.id in (
+                                select k.id_unificado
+                                  from dbo_uni_pessoas.bairros_unificado_ctrl k
+                                 where k.origem          = 'ESCO'
+                                   and k.status          = 'D'
+                                   and k.cidade_origem   = :cidade
+                                   and k.distrito_origem = :distrito
+                                   and k.bairro_origem   = :bairro)
+                           )
                        and b.codigo_ccm is not null
                      order by b.codigo_ccm
                    )
@@ -806,9 +851,19 @@ public class EscCargaPessoaHelperService {
                         on l.cidade     = lu.cidade_correios
                        and l.distrito   = lu.distrito_correios
                        and l.logradouro = lu.logradouro_correios
-                     where lu.cidade_escola     = :cidade
-                       and lu.distrito_escola   = :distrito
-                       and lu.logradouro_escola = :logradouro
+                     where (
+                            (lu.cidade_escola     = :cidade
+                             and lu.distrito_escola   = :distrito
+                             and lu.logradouro_escola = :logradouro)
+                            or lu.id in (
+                                select k.id_unificado
+                                  from dbo_uni_pessoas.logradouros_unificado_ctrl k
+                                 where k.origem            = 'ESCO'
+                                   and k.status            = 'D'
+                                   and k.cidade_origem     = :cidade
+                                   and k.distrito_origem   = :distrito
+                                   and k.logradouro_origem = :logradouro)
+                           )
                        and l.codigo_ccm is not null
                      order by l.codigo_ccm
                    )
